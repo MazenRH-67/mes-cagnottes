@@ -50,3 +50,12 @@ textarea{resize:vertical}
 .veil{position:fixed;inset:0;background:rgba(11,42,69,.45);display:flex;align-items:flex-end;justify-content:center;z-index:5}
 .sheet{width:100%;max-width:560px;max-height:92vh;overflow:auto;background:var(--fond);border-radius:20px 20px 0 0;padding:20px 18px 24px;display:flex;flex-direction:column;gap:10px}
 @media (min-width:700px){.veil{align-items:center}.sheet{border-radius:20px}}
+.cases{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+label.case{display:flex;align-items:center;gap:10px;min-height:46px;padding:4px 10px;border:1px solid var(--trait);border-radius:12px;color:var(--encre);font-size:16px;overflow-wrap:anywhere;cursor:pointer}
+.case input{flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:var(--fonce)}
+.case span{min-width:0}
+.case small{display:block;color:var(--doux);font-size:12px}
+.case:has(input:checked){background:#e0f2fd;border-color:var(--vif)}
+.ajout{display:flex;gap:8px;align-items:center}
+.ajout input{flex:1;min-width:0}
+.ajout .mini{min-height:48px}

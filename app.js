@@ -39,18 +39,73 @@ function table(t){
 const trouve=(t,id)=>table(t).find(x=>x.id===id);
 const amis=()=>table('amis').sort((a,b)=>a.prenom.localeCompare(b.prenom,'fr'));
 const paiementsDe=c=>table('paiements').filter(p=>p.cagnotte===c.id);
-/* Qui peut participer : moi et tous les amis sauf la personne fêtée. Une cagnotte terminée garde sa liste. */
+/* La colonne « Invités » : des identifiants séparés par des virgules ; une personne hors de la liste d'amis
+   est notée « identifiant:prénom ». Vide = tous les amis et moi (cagnottes créées avant le choix). */
+function lireInvites(texte){
+  return String(texte||'').split(',').filter(Boolean).map(x=>{
+    const i=x.indexOf(':');
+    if(i<0)return {id:x};
+    let prenom=x.slice(i+1);
+    try{prenom=decodeURIComponent(prenom)}catch(e){/* modifié à la main dans le tableur */}
+    return {id:x.slice(0,i),prenom};
+  });
+}
+const noterInvites=liste=>liste.map(x=>x.id==='moi'||!x.id.startsWith('x-')?x.id:x.id+':'+encodeURIComponent(x.prenom)).join(',');
+const parDefaut=ami=>['moi',...amis().filter(a=>a.id!==ami).map(a=>a.id)].map(id=>({id}));
+/* Participants : les personnes choisies (jamais la personne fêtée), plus toute personne dont un montant est noté. */
 function participants(c){
-  const payes=paiementsDe(c);
-  const ids=c.etat==='terminée'&&c.invites?c.invites.split(','):amis().filter(a=>a.id!==c.ami).map(a=>a.id);
-  const liste=[{id:'moi',prenom:'Moi',tel:''}];
-  const ajouter=id=>{
-    if(id==='moi'||liste.some(x=>x.id===id))return;
-    const a=trouve('amis',id), p=payes.find(x=>x.participant===id);
-    if(a)liste.push(a); else if(p)liste.push({id,prenom:p.prenom,tel:''});
+  const payes=paiementsDe(c), liste=[];
+  const ajouter=x=>{
+    if(x.id===c.ami||liste.some(y=>y.id===x.id))return;
+    const a=trouve('amis',x.id), p=payes.find(y=>y.participant===x.id);
+    if(x.id==='moi')liste.unshift({id:'moi',prenom:'Moi',tel:''});
+    else if(a)liste.push(a);
+    else if(x.prenom||p)liste.push({id:x.id,prenom:x.prenom||p.prenom,tel:''});
   };
-  ids.forEach(ajouter); payes.forEach(p=>ajouter(p.participant));
+  const choisis=lireInvites(c.invites);
+  (choisis.length?choisis:parDefaut(c.ami)).forEach(ajouter);
+  payes.forEach(p=>ajouter({id:p.participant,prenom:p.prenom}));
   return liste.map(x=>{const p=payes.find(y=>y.participant===x.id);return {...x,montant:p?p.montant:null}});
+}
+
+/* Cases à cocher « Qui participe ? » avec ajout de personnes hors de la liste d'amis. */
+function choixParticipants(c,fete){
+  const payes=c?paiementsDe(c):[];
+  const actuels=c?participants(c):[];
+  const coches=new Set(actuels.map(x=>x.id));
+  const autres=actuels.filter(x=>x.id.startsWith('x-')).map(x=>({id:x.id,prenom:x.prenom}));
+  if(!c){coches.add('moi');amis().forEach(a=>coches.add(a.id))}
+  const personnes=()=>[{id:'moi',prenom:'Moi'},...amis().filter(a=>a.id!==fete()),...autres];
+  const grille=h('div',{class:'cases'}), compte=h('span',{class:'muted'});
+  const compter=()=>{
+    const n=personnes().filter(x=>coches.has(x.id)).length;
+    compte.textContent=n+' participant'+(n>1?'s':'');
+  };
+  const dessiner=()=>{
+    grille.replaceChildren(...personnes().map(x=>{
+      const recu=payes.some(p=>p.participant===x.id);
+      const box=h('input',{type:'checkbox',value:x.id,checked:coches.has(x.id),disabled:recu,onchange:()=>{box.checked?coches.add(x.id):coches.delete(x.id);compter()}});
+      return h('label',{class:'case'},box,h('span',{},x.prenom,recu?h('small',{},'a déjà payé'):null));
+    }));
+    compter();
+  };
+  const saisie=h('input',{id:'f-autre',autocomplete:'off',maxlength:40,placeholder:'Prénom',onkeydown:e=>{if(e.key==='Enter'){e.preventDefault();ajouter()}}});
+  function ajouter(){
+    const p=saisie.value.trim();
+    if(!p)return;
+    let x=autres.find(y=>y.prenom.toLocaleLowerCase('fr')===p.toLocaleLowerCase('fr'));
+    if(!x){x={id:'x-'+crypto.randomUUID(),prenom:p};autres.push(x)}
+    coches.add(x.id); saisie.value=''; dessiner();
+  }
+  dessiner();
+  return {
+    bloc:h('section',{class:'card'},h('div',{class:'ligne'},h('strong',{},'Qui participe ?'),compte),grille,
+      h('label',{for:'f-autre'},'Quelqu\'un qui n\'est pas dans mes amis'),
+      h('div',{class:'ajout'},saisie,h('button',{class:'mini',type:'button',onclick:ajouter},'Ajouter'))),
+    dessiner,
+    /* Un prénom tapé mais pas encore ajouté est pris en compte à l'enregistrement. */
+    choisis(){ajouter();return personnes().filter(x=>coches.has(x.id))}
+  };
 }
 function bilan(c){
   const l=participants(c), payes=l.filter(x=>x.montant!=null);
@@ -284,7 +339,8 @@ const ECRANS={
       const d=jour(p.date); d.setDate(d.getDate()-4);
       limite.value=iso(d<aujourdhui()?aujourdhui():d);
     };
-    qui.onchange=proposer; if(!c&&choisi)proposer();
+    const choix=choixParticipants(c,()=>qui.value);
+    qui.onchange=()=>{proposer();choix.dessiner()}; if(!c&&choisi)proposer();
     let choisie=null, lue=false;
     const cadre=h('div',{},h('div',{class:'vide'},'Votre photo'));
     photo('lire',id).then(b=>{if(b&&!lue){choisie=b;cadre.replaceChildren(apercu(b))}});
@@ -298,10 +354,13 @@ const ECRANS={
       const a=trouve('amis',qui.value);
       if(!a){erreur.textContent='Choisissez la personne fêtée.';return}
       if(!date.value){erreur.textContent='Indiquez la date de l\'anniversaire.';return}
-      envoyer([['cagnottes',id,{id,ami:a.id,prenom:a.prenom,date:date.value,limite:limite.value,message:message.value.trim(),etat:c?c.etat:'',invites:c?c.invites:''}]],ensuite);
+      const invites=choix.choisis();
+      if(!invites.length){erreur.textContent='Cochez au moins un participant.';return}
+      envoyer([['cagnottes',id,{id,ami:a.id,prenom:a.prenom,date:date.value,limite:limite.value,message:message.value.trim(),etat:c?c.etat:'',invites:noterInvites(invites)}]],ensuite);
     };
     main.append(champ('f-qui','Pour qui ?',qui),
       h('div',{class:'duo'},champ('f-date','Anniversaire',date),champ('f-limite','Participer avant',limite)),
+      choix.bloc,
       champ('f-message','Votre message',message),
       h('div',{class:'muted'},'Pensez à indiquer la date limite, le Wero et la surprise.'),
       cadre,h('label',{class:'btn2',for:'f-photo'},'Choisir une photo'),fichier,erreur,
@@ -343,7 +402,7 @@ const ECRANS={
       !finie&&relance.length?h('button',{class:'btn',onclick:()=>aller({v:'rappel',id:c.id})},'Écrire un rappel ('+relance.length+')'):null,
       h('button',{class:'btn2',onclick:()=>aller({v:'partage',id:c.id})},'Voir le message à partager'),
       h('button',{class:'btn2',onclick:()=>aller({v:'edition',id:c.id})},'Modifier'),
-      h('button',{class:'btn2',onclick:()=>envoyer([['cagnottes',c.id,{...c,etat:finie?'':'terminée',invites:finie?'':b.liste.map(x=>x.id).join(',')}]])},finie?'Rouvrir la cagnotte':'Terminer la cagnotte'),
+      h('button',{class:'btn2',onclick:()=>envoyer([['cagnottes',c.id,{...c,etat:finie?'':'terminée',invites:finie?c.invites:noterInvites(b.liste)}]])},finie?'Rouvrir la cagnotte':'Terminer la cagnotte'),
       supprimer('Supprimer la cagnotte',()=>{
         photo('oter',c.id);
         envoyer([...paiementsDe(c).map(p=>['paiements',p.id,null]),['cagnottes',c.id,null]],()=>aller({v:'accueil'},true));
